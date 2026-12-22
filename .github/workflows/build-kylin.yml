@@ -17,6 +17,9 @@ jobs:
       image: ubuntu:20.04
     permissions:
       contents: write
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
