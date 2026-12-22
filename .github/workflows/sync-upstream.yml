@@ -1,14 +1,18 @@
 name: Sync upstream DEEIX-AI/Winc tags
+
 on:
   schedule:
     - cron: "0 2 * * *"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   sync:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    outputs:
+      new_tags: ${{ steps.detect.outputs.new_tags }}
     steps:
       - name: Checkout your fork
         uses: actions/checkout@v4
@@ -24,8 +28,48 @@ jobs:
           git remote add upstream https://github.com/DEEIX-AI/Winc.git
           git fetch --prune --tags upstream
 
-      - name: Sync upstream-tracking branch
+      - name: Detect new upstream tags
+        id: detect
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import subprocess
+
+          def tags(remote):
+              out = subprocess.check_output(
+                  ["git", "ls-remote", "--tags", remote, "refs/tags/*"], text=True
+              )
+              result = {}
+              for line in out.splitlines():
+                  sha, ref = line.split("\t", 1)
+                  if ref.endswith("^{}"):
+                      continue
+                  result[ref.removeprefix("refs/tags/")] = sha
+              return result
+
+          upstream = tags("upstream")
+          origin = tags("origin")
+          new_tags = sorted(name for name, sha in upstream.items() if origin.get(name) != sha)
+          print(f"new_tags={json.dumps(new_tags, separators=(',', ':'))}")
+          PY
+
+      - name: Sync upstream-tracking branch and tags
         run: |
           git checkout -B upstream-tracking upstream/main
           git push origin upstream-tracking --force-with-lease
           git push origin --tags --force
+
+  build:
+    needs: sync
+    if: needs.sync.outputs.new_tags != '[]'
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJSON(needs.sync.outputs.new_tags) }}
+    uses: ./.github/workflows/build-kylin.yml
+    with:
+      tag: ${{ matrix.tag }}
+      ref: refs/tags/${{ matrix.tag }}
+      release: true

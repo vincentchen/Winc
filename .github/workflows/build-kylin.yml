@@ -1,11 +1,32 @@
 name: Build & Package Winc Kylin V10 tar.gz
+
 on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Tag or version label to build"
+        required: true
+        type: string
+      ref:
+        description: "Git ref to check out"
+        required: true
+        type: string
+      release:
+        description: "Upload the package to a GitHub Release"
+        required: false
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       tag:
         description: "Version label for manual builds (default: short commit SHA)"
         required: false
         default: ""
+      release:
+        description: "Upload the package to a GitHub Release (requires tag to be set)"
+        required: false
+        type: boolean
+        default: false
   push:
     tags:
       - "v*"
@@ -23,6 +44,8 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
 
       - name: Install system dependencies
         run: |
@@ -61,28 +84,33 @@ jobs:
 
       - name: Package tar.gz
         id: pkg
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+          if [[ -n "${INPUT_TAG}" ]]; then
+            TAG="${INPUT_TAG}"
+          elif [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             TAG="${GITHUB_REF_NAME}"
           else
-            TAG="${{ inputs.tag }}"
-            TAG="${TAG:-${GITHUB_SHA::7}}"
+            TAG="${GITHUB_SHA::7}"
           fi
           TAG="${TAG//\//-}"
           bash .github/workflows/scripts/package-kylin.sh "${TAG}"
           echo "tar=winc-kylin-v10-${TAG}.tar.gz" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Upload package artifact
         uses: actions/upload-artifact@v4
         with:
-          name: winc-kylin-v10-${{ github.sha }}
+          name: winc-kylin-v10-${{ steps.pkg.outputs.tag }}
           path: ${{ steps.pkg.outputs.tar }}
           if-no-files-found: error
 
       - name: Upload to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: ${{ inputs.release || startsWith(github.ref, 'refs/tags/') }}
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.pkg.outputs.tag }}
           files: ${{ steps.pkg.outputs.tar }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
