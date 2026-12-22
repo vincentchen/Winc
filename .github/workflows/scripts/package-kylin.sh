@@ -10,21 +10,35 @@ mkdir -p "${BUILD_DIR}/bin"
 mkdir -p "${BUILD_DIR}/share/applications"
 mkdir -p "${BUILD_DIR}/share/icons/hicolor/256x256/apps"
 
-# 主程序
-cp target/release/winc "${BUILD_DIR}/bin/"
+# 主程序和终端辅助进程
+install -m 755 target/release/winc "${BUILD_DIR}/bin/winc"
+install -m 755 target/release/winc-pty "${BUILD_DIR}/bin/winc-pty"
 
-# 按需复制资源，按上游实际存放路径调整
-# cp assets/icon.png "${BUILD_DIR}/share/icons/hicolor/256x256/apps/winc.png"
+# 图标（由 `cargo xtask icons` 生成）
+if [[ -f target/release/bundle/icons/winc.png ]]; then
+  install -m 644 target/release/bundle/icons/winc.png \
+    "${BUILD_DIR}/share/icons/hicolor/256x256/apps/winc.png"
+fi
 
-cat > "${BUILD_DIR}/share/applications/winc.desktop" <<EOF
+if [[ -f release/linux/winc.desktop ]]; then
+  install -m 644 release/linux/winc.desktop \
+    "${BUILD_DIR}/share/applications/winc.desktop"
+else
+  cat > "${BUILD_DIR}/share/applications/winc.desktop" <<EOF
 [Desktop Entry]
 Name=Winc
-Exec=${PWD}/${BUILD_DIR}/bin/winc
+Comment=A lighter, faster desktop code editor
+Exec=winc %F
+Icon=winc
 Type=Application
-Categories=Utility;
+Terminal=false
+Categories=Development;TextEditor;
+StartupNotify=true
+StartupWMClass=winc
 EOF
+fi
 
-TAR_FILE="${OUTPUT_NAME}.tar.gz"
+TAR_FILE="winc-kylin-v10-${TAG}.tar.gz"
 tar -czf "${TAR_FILE}" -C build "${OUTPUT_NAME}"
 
 echo "Package generated: ${TAR_FILE}"

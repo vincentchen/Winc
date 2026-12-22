@@ -1,6 +1,11 @@
 name: Build & Package Winc Kylin V10 tar.gz
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version label for manual builds (default: short commit SHA)"
+        required: false
+        default: ""
   push:
     tags:
       - "v*"
@@ -13,42 +18,66 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
       - name: Install system dependencies
         run: |
+          export DEBIAN_FRONTEND=noninteractive
           apt-get update
-          apt-get install -y git build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.0-dev curl
+          apt-get install -y \
+            build-essential pkg-config patch curl \
+            libfontconfig1-dev libxkbcommon-dev libwayland-dev \
+            libx11-dev libxi-dev libxcursor-dev libxrandr-dev
 
       - name: Install Rust
         run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-          source "$HOME/.cargo/env"
-          rustup default 1.75.0
-
-      - name: Checkout source
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          . "$HOME/.cargo/env"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          rustup toolchain install "$TOOLCHAIN" --profile minimal --component rustfmt --component clippy
+          rustup default "$TOOLCHAIN"
 
       - name: Apply Kylin V10 patches
         run: |
-          for p in patches/*.patch; do
-            [ -f "$p" ] && patch -p1 < "$p"
-          done
+          shopt -s nullglob
+          patches=(patches/*.patch)
+          if ((${#patches[@]})); then
+            for p in "${patches[@]}"; do
+              patch -p1 < "$p"
+            done
+          else
+            echo "No patches found, skipping"
+          fi
 
       - name: Build release binary
         run: |
-          source "$HOME/.cargo/env"
-          cargo build --release
+          cargo build --release --locked -p winc -p winc-pty
+          cargo xtask icons target/release/bundle/icons
 
       - name: Package tar.gz
         id: pkg
         run: |
-          TAG=${GITHUB_REF#refs/tags/}
-          ./scripts/package-kylin.sh "${TAG}"
-          echo "tar=winc-kylin-v10-${TAG}.tar.gz" >> $GITHUB_OUTPUT
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="${{ inputs.tag }}"
+            TAG="${TAG:-${GITHUB_SHA::7}}"
+          fi
+          TAG="${TAG//\//-}"
+          bash .github/workflows/scripts/package-kylin.sh "${TAG}"
+          echo "tar=winc-kylin-v10-${TAG}.tar.gz" >> "$GITHUB_OUTPUT"
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: winc-kylin-v10-${{ github.sha }}
+          path: ${{ steps.pkg.outputs.tar }}
+          if-no-files-found: error
 
       - name: Upload to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ steps.pkg.outputs.tar }}
